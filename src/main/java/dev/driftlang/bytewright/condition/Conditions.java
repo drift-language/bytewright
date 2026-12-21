@@ -11,7 +11,10 @@
 package dev.driftlang.bytewright.condition;
 
 import dev.driftlang.bytewright.condition.exception.UnexpectedValueKindException;
+import dev.driftlang.bytewright.condition.exception.UnsupportedComparisonOnReferenceException;
+import dev.driftlang.bytewright.condition.exception.UnsupportedVoidAsValueException;
 import dev.driftlang.bytewright.core.Value;
+import dev.driftlang.bytewright.exception.BytewrightUnsupportedOperationException;
 import lombok.NoArgsConstructor;
 
 import java.lang.classfile.CodeBuilder;
@@ -162,6 +165,137 @@ public final class Conditions {
 
 
     /**
+     * Returns a new {@link Condition} that is true if {@code left} and
+     * {@code right} are equal.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.EQ, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isEqual(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.EQ, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if {@code left} and
+     * {@code right} are not equal.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.NE, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isNotEqual(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.NE, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if {@code left} is less than
+     * {@code right}.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.LT, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isLessThan(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.LT, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if {@code left} is less than
+     * or equal to {@code right}.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.LE, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isLessOrEqualTo(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.LE, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if {@code left} is greater
+     * than {@code right}.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.GT, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isGreaterThan(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.GT, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if {@code left} is greater
+     * than or equal to {@code right}.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.GE, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isGreaterOrEqualTo(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.GE, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if the provided comparison
+     * operator between {@code left} and {@code right} is {@code true}.
+     *
+     * @param left the left operand of the comparison.
+     * @param operator the comparison operator to use.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition compare(
+            final Value left,
+            final ComparisonOperator operator,
+            final Value right) {
+
+        final TypeKind leftKind = left.type().kind();
+        final TypeKind rightKind = right.type().kind();
+
+        requireSameValueKinds(leftKind, rightKind);
+        requireNonVoidValueKind(leftKind);
+        requireEqualityComparisonOnlyOnReference(leftKind, operator);
+
+        final Comparison comparison = switch (leftKind) {
+            // NOTE: these kinds are represented as integers on the
+            //  operand stack.
+            case BOOLEAN, BYTE, CHAR, SHORT, INT -> new IntComparison();
+
+            case LONG -> new LongComparison();
+            case FLOAT -> new FloatComparison();
+            case DOUBLE -> new DoubleComparison();
+            case REFERENCE -> new ReferenceComparison();
+
+            // NOTE: 'void' should throws before this default case, with its own
+            //  exception class.
+            default -> throw new BytewrightUnsupportedOperationException(
+                    "Unexpected comparison operand kind: %s"
+                            .formatted(leftKind));
+        };
+
+        return (builder, target, when) -> {
+            left.emit(builder);
+            right.emit(builder);
+
+            comparison.jump(builder, operator, target, when);
+        };
+    }
+
+
+    /**
      * Requires the given {@code value} to be of a boolean-compatible type and
      * throws otherwise.
      *
@@ -199,6 +333,44 @@ public final class Conditions {
     }
 
     /**
+     * Requires the given {@code left}'s and {@code right}'s {@link TypeKind} to
+     * be the same and throws otherwise.
+     *
+     * @param left the left operand.
+     * @param right the right operand.
+     * @throws UnexpectedValueKindException if the two operands have different
+     *                                      kinds.
+     * @see #requireValueKind(TypeKind, TypeKind)
+     */
+    private static void requireSameValueKinds(final TypeKind left, final TypeKind right) {
+        requireValueKind(left, right);
+    }
+
+    /**
+     * Requires {@code kind} to be a {@link TypeKind#REFERENCE reference} if the
+     * {@code operation} is an equality comparison, and throws otherwise.
+     *
+     * @param kind the kind to check.
+     * @param operation the comparison operation to check.
+     */
+    private static void requireEqualityComparisonOnlyOnReference(
+            final TypeKind kind,
+            final ComparisonOperator operation) {
+
+        final ComparisonOperator[] supportedComparisons = new ComparisonOperator[]{
+                ComparisonOperator.EQ, ComparisonOperator.NE
+        };
+
+        if (kind == TypeKind.REFERENCE) {
+            final boolean isActualOperationSupported = stream(supportedComparisons)
+                    .anyMatch(o -> o == operation);
+
+            if (!isActualOperationSupported)
+                throw new UnsupportedComparisonOnReferenceException();
+        }
+    }
+
+    /**
      * Requires the given {@code actual} {@link TypeKind} to be included into
      * the {@code supported} array and throws otherwise.
      *
@@ -227,5 +399,10 @@ public final class Conditions {
     private static void requireValueKind(final TypeKind required, final TypeKind actual) {
         if (actual != required)
             throw new UnexpectedValueKindException(required, actual);
+    }
+
+    private static void requireNonVoidValueKind(final TypeKind kind) {
+        if (kind == TypeKind.VOID)
+            throw new UnsupportedVoidAsValueException();
     }
 }
