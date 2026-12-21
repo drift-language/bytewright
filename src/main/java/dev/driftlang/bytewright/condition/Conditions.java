@@ -99,21 +99,19 @@ public final class Conditions {
      */
     public static Condition or(final Condition left, final Condition right) {
         return (builder, target, when) -> {
-            if (!when) {
+            if (when) {
+                left.jumpIfTrue(builder, target);
+                // NOTE: left == true -> the whole expression is true -> skip the
+                //  right's evaluation by jumping straight to target.
+
+                right.jumpIfTrue(builder, target);
+                // NOTE: if this line is reached, left is false.
+            } else {
                 and(not(left), not(right))
                         .jumpIfTrue(builder, target);
                 // NOTE: De Morgan's law:
                 //  ! ( left || right )  ==  ( ! left && ! right )
-
-                return;
             }
-
-            left.jumpIfTrue(builder, target);
-            // NOTE: left == true -> the whole expression is true -> skip the
-            //  right's evaluation by jumping straight to target.
-
-            right.jumpIfTrue(builder, target);
-            // NOTE: if this line is reached, left is false.
         };
     }
 
