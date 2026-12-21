@@ -14,7 +14,6 @@ import dev.driftlang.bytewright.condition.exception.UnexpectedValueKindException
 import dev.driftlang.bytewright.condition.exception.UnsupportedComparisonOnReferenceException;
 import dev.driftlang.bytewright.condition.exception.UnsupportedVoidAsValueException;
 import dev.driftlang.bytewright.core.Value;
-import dev.driftlang.bytewright.exception.BytewrightUnsupportedOperationException;
 import lombok.NoArgsConstructor;
 
 import java.lang.classfile.CodeBuilder;
@@ -68,23 +67,22 @@ public final class Conditions {
      */
     public static Condition and(final Condition left, final Condition right) {
         return (builder, target, when) -> {
-            if (!when) {
+            if (when) {
+                Label skipLabel = builder.newLabel();
+
+                left.jumpIfFalse(builder, skipLabel);
+                // NOTE: left == false -> the whole expression is false -> skip the
+                //  right's evaluation.
+
+                right.jumpIfTrue(builder, target);
+                // NOTE: if this line is reached, left is true.
+
+                builder.labelBinding(skipLabel);
+            } else {
                 left.jumpIfFalse(builder, target);
+
                 right.jumpIfFalse(builder, target);
-
-                return;
             }
-
-            Label skipLabel = builder.newLabel();
-
-            left.jumpIfFalse(builder, skipLabel);
-            // NOTE: left == false -> the whole expression is false -> skip the
-            //  right's evaluation.
-
-            right.jumpIfTrue(builder, target);
-            // NOTE: if this line is reached, left is true.
-
-            builder.labelBinding(skipLabel);
         };
     }
 
@@ -101,8 +99,9 @@ public final class Conditions {
         return (builder, target, when) -> {
             if (when) {
                 left.jumpIfTrue(builder, target);
-                // NOTE: left == true -> the whole expression is true -> skip the
-                //  right's evaluation by jumping straight to target.
+                // NOTE: left == true -> the whole expression is true
+                //  -> skip the right's evaluation by jumping straight to
+                //  target.
 
                 right.jumpIfTrue(builder, target);
                 // NOTE: if this line is reached, left is false.
@@ -264,7 +263,6 @@ public final class Conditions {
         final TypeKind rightKind = right.type().kind();
 
         requireSameValueKinds(leftKind, rightKind);
-        requireNonVoidValueKind(leftKind);
         requireEqualityComparisonOnlyOnReference(leftKind, operator);
 
         final Comparison comparison = switch (leftKind) {
@@ -277,11 +275,7 @@ public final class Conditions {
             case DOUBLE -> new DoubleComparison();
             case REFERENCE -> new ReferenceComparison();
 
-            // NOTE: 'void' should throws before this default case, with its own
-            //  exception class.
-            default -> throw new BytewrightUnsupportedOperationException(
-                    "Unexpected comparison operand kind: %s"
-                            .formatted(leftKind));
+            case VOID -> throw new UnsupportedVoidAsValueException();
         };
 
         return (builder, target, when) -> {
@@ -314,8 +308,8 @@ public final class Conditions {
     }
 
     /**
-     * Requires the given {@code value} to be a {@link TypeKind#REFERENCE
-     * reference} and throws otherwise.
+     * Requires the given {@code value} to be a
+     * {@link TypeKind#REFERENCE reference} and throws otherwise.
      * <p>
      * <strong>IMPORTANT:</strong> JVM considers an array as a reference.
      *
@@ -324,10 +318,10 @@ public final class Conditions {
      *                                      an array.
      */
     private static void requireReference(final Value value) {
-        final TypeKind integerKind = TypeKind.REFERENCE;
+        final TypeKind referenceKind = TypeKind.REFERENCE;
         final TypeKind actualKind = value.type().kind();
 
-        requireValueKind(integerKind, actualKind);
+        requireValueKind(referenceKind, actualKind);
     }
 
     /**
@@ -397,10 +391,5 @@ public final class Conditions {
     private static void requireValueKind(final TypeKind required, final TypeKind actual) {
         if (actual != required)
             throw new UnexpectedValueKindException(required, actual);
-    }
-
-    private static void requireNonVoidValueKind(final TypeKind kind) {
-        if (kind == TypeKind.VOID)
-            throw new UnsupportedVoidAsValueException();
     }
 }
