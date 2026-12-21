@@ -101,9 +101,9 @@ public class Loop extends Flow {
     }
 
     /**
-     * Exits the loop's body and binds {@link #continueLabel}. This method marks
-     * the end of the loop's body and the start of the 'continue' step. {@link
-     * #continue_()} will not be available afterward.
+     * Exits the loop's body and binds the {@code continue} label. This method
+     * marks the end of the loop's body and the start of the 'continue' step.
+     * {@link #continue_()} will not be available afterward.
      *
      * @throws FlowNotStartedException if this flow has not been started yet.
      * @throws ScopeAlreadyClosedException if this flow's scope is already
@@ -136,7 +136,7 @@ public class Loop extends Flow {
      */
     private void requireInBody() {
         if (!inBody)
-            throw new NotInLoopBodyException();
+            throw new NotInLoopBodyException("'continue'");
     }
 
 
