@@ -26,6 +26,46 @@ import java.lang.classfile.Label;
  * Being a minimal and shape-agnostic primitive, this class expects its usages
  * to be wrapped with appropriate actions, like a condition evaluation.
  *
+ * <h2>Usage</h2>
+ * A {@code while (condition) { body }} loop:
+ * <pre>{@code
+ * try (Loop loop = new Loop(scope)) {
+ *     loop.start();
+ *     loop.breakUnless(condition);
+ *
+ *     // body
+ * }
+ * }</pre>
+ * <p>
+ * A {@code for (init; condition; update) { body }} loop; the init is emitted
+ * before {@link #start()} so it runs once, not on every iteration:
+ * <pre>{@code
+ * try (Loop loop = new Loop(scope)) {
+ *     // init
+ *
+ *     loop.start();
+ *     loop.breakUnless(condition);
+ *
+ *     // body
+ *
+ *     loop.continueEntry();
+ *
+ *     // update
+ * }
+ * }</pre>
+ * <p>
+ * A {@code do { body } while (condition)} loop:
+ * <pre>{@code
+ * try (Loop loop = new Loop(scope)) {
+ *     loop.start();
+ *
+ *     // body
+ *
+ *     loop.continueEntry();
+ *     loop.breakUnless(condition);
+ * }
+ * }</pre>
+ *
  * @author Jonathan (GitHub: belicfr)
  */
 public class Loop extends Flow {
@@ -180,8 +220,16 @@ public class Loop extends Flow {
     public void close() {
         requireActive();
 
-        if (inBody)
+        if (inBody) {
             bindContinueLabel();
+            // NOTE: 'inBody' still true means 'continueEntry()' was never
+            //  called, so the continue label is not bound yet. The body ends
+            //  here (plain 'while' loop): bind it now, right before the back
+            //  edge, so that a 'continue_()' lands at the end of the body and
+            //  goes straight back to the loop's head. Otherwise,
+            //  'continueEntry()' already bound it and binding it twice would
+            //  fail.
+        }
 
         getScope().getBuilder()
                 .goto_(bodyLabel);
