@@ -10,6 +10,7 @@
 
 package dev.driftlang.bytewright.flow;
 
+import dev.driftlang.bytewright.condition.Condition;
 import dev.driftlang.bytewright.flow.exception.FlowAlreadyStartedException;
 import dev.driftlang.bytewright.flow.exception.FlowNotStartedException;
 import dev.driftlang.bytewright.flow.exception.NotInLoopBodyException;
@@ -117,6 +118,30 @@ public class Loop extends Flow {
     }
 
     /**
+     * Breaks this loop by jumping to its end label if the given
+     * {@code condition} is {@code false}. This method is useful for
+     * conditional loops (e.g. {@code while}, {@code for}, {@code do-while}).
+     * <p>
+     * The placement of the call of this method defines when the condition is
+     * evaluated: right after {@link #start()} for {@code while} and {@code for}
+     * loops, or after {@link #continueEntry()} for {@code do-while} loops.
+     *
+     * @param condition the condition to evaluate.
+     * @throws FlowNotStartedException if this flow has not been started yet.
+     * @throws ScopeAlreadyClosedException if this flow's scope is already
+     *                                     closed.
+     */
+    public void breakUnless(final Condition condition) {
+        requireActive();
+        // NOTE: the in body requirement is not applicable here to make do-while
+        //  loops work.
+
+        condition.jumpIfFalse(
+                getScope().getBuilder(),
+                endLabel);
+    }
+
+    /**
      * Binds {@link #continueLabel} using the scope's {@link CodeBuilder}
      * instance.
      *
@@ -126,6 +151,7 @@ public class Loop extends Flow {
         getScope().getBuilder()
                 .labelBinding(continueLabel);
     }
+
 
     /**
      * @throws NotInLoopBodyException if the require statement has been
