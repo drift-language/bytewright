@@ -44,6 +44,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
@@ -206,6 +207,26 @@ class IfTest {
         }
 
         @Test
+        void conditionFailing_leavesThenBranchNotEntered() {
+            // GIVEN a started if, and a condition that fails while emitting
+            // WHEN entering the then branch with it, catching the failure, then
+            // entering the then branch again with a valid condition
+            // THEN the second entry is accepted: the failed one did not count
+            assertThatCode(() -> buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                If flow = new If(manager.scope());
+                flow.start();
+
+                assertThatThrownBy(() -> flow.thenEntry((b, target, when) -> {
+                    throw new IllegalStateException("condition failure");
+                })).isInstanceOf(IllegalStateException.class);
+
+                flow.thenEntry(constant(true));
+                flow.close();
+            })).doesNotThrowAnyException();
+        }
+
+        @Test
         void asksConditionToJumpWhenFalse() {
             // GIVEN a condition recording the 'when' it is asked to jump on
             final Boolean[] when = new Boolean[1];
@@ -274,10 +295,12 @@ class IfTest {
         }
 
         @Test
-        void calledTwice_throwsIllegalArgumentException() {
-            // GIVEN an if whose else branch has already been entered
+        void calledTwice_throwsScopeAlreadyClosedException() {
+            // GIVEN an if whose else branch has already been entered, which
+            // closed the then branch's scope
             // WHEN entering it a second time
-            // THEN the classfile API rejects the second label binding eagerly
+            // THEN closing the then branch's scope again is rejected, before
+            // anything is emitted
             assertThatThrownBy(() -> buildMethod(builder -> {
                 ScopeManager manager = new ScopeManager(builder);
                 If flow = new If(manager.scope());
@@ -286,7 +309,7 @@ class IfTest {
                 flow.elseEntry();
 
                 flow.elseEntry();
-            })).isInstanceOf(IllegalArgumentException.class);
+            })).isInstanceOf(ScopeAlreadyClosedException.class);
         }
 
         @Test
@@ -496,6 +519,213 @@ class IfTest {
     }
 
 
+    @Nested
+    class Scopes {
+
+        @Test
+        void thenEntry_returnsOpenChildScopeOfFlowScope() {
+            // GIVEN
+            final If[] flow = new If[1];
+            final ScopeManager.Scope[] thenScope = new ScopeManager.Scope[1];
+            final boolean[] closedOnEntry = new boolean[1];
+
+            // WHEN entering the then branch
+            buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                flow[0] = new If(manager.scope());
+                flow[0].start();
+
+                thenScope[0] = flow[0].thenEntry(constant(true));
+                closedOnEntry[0] = thenScope[0].isClosed();
+
+                flow[0].close();
+            });
+
+            // THEN the returned scope is open, and is a child of the flow's
+            assertSoftly(softly -> {
+                softly.assertThat(closedOnEntry[0]).isFalse();
+                softly.assertThat(thenScope[0].getParent()).isSameAs(flow[0].getScope());
+            });
+        }
+
+        @Test
+        void elseEntry_returnsOpenChildScopeDistinctFromThenScope() {
+            // GIVEN
+            final If[] flow = new If[1];
+            final ScopeManager.Scope[] thenScope = new ScopeManager.Scope[1];
+            final ScopeManager.Scope[] elseScope = new ScopeManager.Scope[1];
+            final boolean[] closedOnEntry = new boolean[1];
+
+            // WHEN entering the else branch
+            buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                flow[0] = new If(manager.scope());
+                flow[0].start();
+                thenScope[0] = flow[0].thenEntry(constant(true));
+
+                elseScope[0] = flow[0].elseEntry();
+                closedOnEntry[0] = elseScope[0].isClosed();
+
+                flow[0].close();
+            });
+
+            // THEN the returned scope is open, is a child of the flow's, and is
+            // not the then branch's scope
+            assertSoftly(softly -> {
+                softly.assertThat(closedOnEntry[0]).isFalse();
+                softly.assertThat(elseScope[0].getParent()).isSameAs(flow[0].getScope());
+                softly.assertThat(elseScope[0]).isNotSameAs(thenScope[0]);
+            });
+        }
+
+        @Test
+        void elseEntry_closesThenScope() {
+            // GIVEN
+            final boolean[] closedAfterElseEntry = new boolean[1];
+
+            // WHEN entering the else branch
+            buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                If flow = new If(manager.scope());
+                flow.start();
+                ScopeManager.Scope thenScope = flow.thenEntry(constant(true));
+
+                flow.elseEntry();
+                closedAfterElseEntry[0] = thenScope.isClosed();
+
+                flow.close();
+            });
+
+            // THEN the then branch's scope is closed
+            assertThat(closedAfterElseEntry[0]).isTrue();
+        }
+
+        @Test
+        void closeWithoutElse_closesThenScope() {
+            // GIVEN
+            final ScopeManager.Scope[] thenScope = new ScopeManager.Scope[1];
+
+            // WHEN closing an if that has no else branch
+            buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                If flow = new If(manager.scope());
+                flow.start();
+                thenScope[0] = flow.thenEntry(constant(true));
+
+                flow.close();
+            });
+
+            // THEN the then branch's scope is closed
+            assertThat(thenScope[0].isClosed()).isTrue();
+        }
+
+        @Test
+        void closeWithElse_closesElseScope() {
+            // GIVEN
+            final ScopeManager.Scope[] thenScope = new ScopeManager.Scope[1];
+            final ScopeManager.Scope[] elseScope = new ScopeManager.Scope[1];
+
+            // WHEN closing an if that has an else branch
+            buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                If flow = new If(manager.scope());
+                flow.start();
+                thenScope[0] = flow.thenEntry(constant(true));
+                elseScope[0] = flow.elseEntry();
+
+                flow.close();
+            });
+
+            // THEN both branches' scopes are closed
+            assertSoftly(softly -> {
+                softly.assertThat(thenScope[0].isClosed()).isTrue();
+                softly.assertThat(elseScope[0].isClosed()).isTrue();
+            });
+        }
+
+        @Test
+        void localOfThenBranch_isNotVisibleInElseBranch() {
+            // GIVEN
+            final Optional<?>[] seenFromElse = new Optional<?>[1];
+            final Optional<?>[] seenFromFlow = new Optional<?>[1];
+
+            // WHEN a local is declared in the then branch
+            buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                If flow = new If(manager.scope());
+                flow.start();
+                ScopeManager.Scope thenScope = flow.thenEntry(constant(true));
+                thenScope.declare("x", JvmType.INT);
+
+                ScopeManager.Scope elseScope = flow.elseEntry();
+                seenFromElse[0] = elseScope.resolve("x");
+                seenFromFlow[0] = flow.getScope().resolve("x");
+
+                flow.close();
+            });
+
+            // THEN it can be resolved neither from the else branch nor from the
+            // flow's own scope
+            assertSoftly(softly -> {
+                softly.assertThat(seenFromElse[0]).isEmpty();
+                softly.assertThat(seenFromFlow[0]).isEmpty();
+            });
+        }
+
+        @Test
+        void localOfEnclosingScope_isVisibleInBothBranches() {
+            // GIVEN
+            final Optional<?>[] seenFromThen = new Optional<?>[1];
+            final Optional<?>[] seenFromElse = new Optional<?>[1];
+
+            // WHEN a local is declared before the if
+            buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                ScopeManager.Scope enclosing = manager.scope();
+                enclosing.declare("x", JvmType.INT);
+
+                If flow = new If(enclosing);
+                flow.start();
+                seenFromThen[0] = flow.thenEntry(constant(true)).resolve("x");
+                seenFromElse[0] = flow.elseEntry().resolve("x");
+
+                flow.close();
+            });
+
+            // THEN both branches resolve it
+            assertSoftly(softly -> {
+                softly.assertThat(seenFromThen[0]).isPresent();
+                softly.assertThat(seenFromElse[0]).isPresent();
+            });
+        }
+
+        @Test
+        void sameNameCanBeDeclaredInBothBranches_andSharesTheSlot() {
+            // GIVEN
+            final int[] slots = new int[2];
+
+            // WHEN the same name is declared in each branch
+            assertThatCode(() -> buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                If flow = new If(manager.scope());
+                flow.start();
+                slots[0] = flow.thenEntry(constant(true))
+                        .declare("x", JvmType.INT)
+                        .slot();
+
+                slots[1] = flow.elseEntry()
+                        .declare("x", JvmType.INT)
+                        .slot();
+
+                flow.close();
+            })).doesNotThrowAnyException();
+
+            // THEN the then branch's slot was released and is reused
+            assertThat(slots[1]).isEqualTo(slots[0]);
+        }
+    }
+
+
     /**
      * Runs the generated bytecode, so the JVM verifier checks it at load
      * time and the tests can assert which branch actually executed. Every
@@ -563,9 +793,9 @@ class IfTest {
 
                 try (If outer = new If(manager.scope())) {
                     outer.start();
-                    outer.thenEntry(greaterThan(0));
+                    ScopeManager.Scope thenScope = outer.thenEntry(greaterThan(0));
 
-                    try (If inner = new If(outer.getScope())) {
+                    try (If inner = new If(thenScope)) {
                         inner.start();
                         inner.thenEntry(greaterThan(10));
                         assign(builder, 2);
@@ -601,16 +831,16 @@ class IfTest {
                     first.thenEntry(greaterThan(10));
                     assign(builder, 3);
 
-                    first.elseEntry();
+                    ScopeManager.Scope firstElse = first.elseEntry();
 
-                    try (If second = new If(first.getScope())) {
+                    try (If second = new If(firstElse)) {
                         second.start();
                         second.thenEntry(greaterThan(0));
                         assign(builder, 2);
 
-                        second.elseEntry();
+                        ScopeManager.Scope secondElse = second.elseEntry();
 
-                        try (If third = new If(second.getScope())) {
+                        try (If third = new If(secondElse)) {
                             third.start();
                             third.thenEntry(greaterThan(-10));
                             assign(builder, 1);
@@ -639,9 +869,9 @@ class IfTest {
                     first.thenEntry(greaterThan(10));
                     assign(builder, 3);
 
-                    first.elseEntry();
+                    ScopeManager.Scope firstElse = first.elseEntry();
 
-                    try (If second = new If(first.getScope())) {
+                    try (If second = new If(firstElse)) {
                         second.start();
                         second.thenEntry(greaterThan(0));
                         assign(builder, 2);

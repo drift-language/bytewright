@@ -17,9 +17,12 @@ import dev.driftlang.bytewright.flow.exception.ThenBranchAlreadyEnteredException
 import dev.driftlang.bytewright.flow.exception.ThenBranchNotEnteredException;
 import dev.driftlang.bytewright.scope.ScopeManager;
 import dev.driftlang.bytewright.scope.exception.ScopeAlreadyClosedException;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
+
+import static java.util.Objects.requireNonNull;
 
 
 /**
@@ -29,29 +32,60 @@ import java.lang.classfile.Label;
  * The 'else' branch is optional, and can be omitted by not calling
  * {@link #elseEntry()}. The 'then' branch, however, is mandatory:
  * {@link #thenEntry(Condition)} must always be called.
+ * <p>
+ * Each branch has its own scope, returned when the branch is entered. A local
+ * declared in a branch is not visible in the other one, and a construct nested
+ * in a branch must be created from that branch's scope. Entering the 'else'
+ * branch ends the 'then' branch: its scope is closed and must not be used
+ * afterward.
  *
  * <h2>Usage</h2>
- * An {@code if (condition) { body }} statement:
+ * An {@code if (condition) { body }} statement, with a local of the 'then'
+ * branch:
  * <pre>{@code
  * try (If ifStatement = new If(scope)) {
  *     ifStatement.start();
- *     ifStatement.thenEntry(condition);
+ *     Scope thenScope = ifStatement.thenEntry(condition);
  *
- *     // then's body
+ *     Local count = thenScope.declare("count", JvmType.INT);
+ *     // then's body, using count
  * }
  * }</pre>
  * <p>
- * An {@code if (condition) { body } else { body }} statement:
+ * An {@code if (condition) { body } else { body }} statement; each branch can
+ * declare its own local, even with the same name:
  * <pre>{@code
  * try (If ifStatement = new If(scope)) {
  *     ifStatement.start();
- *     ifStatement.thenEntry(condition);
+ *     Scope thenScope = ifStatement.thenEntry(condition);
  *
- *     // then's body
+ *     Local result = thenScope.declare("result", JvmType.INT);
+ *     // then's body, using result
  *
- *     ifStatement.elseEntry();
+ *     Scope elseScope = ifStatement.elseEntry();
  *
- *     // else's body
+ *     Local otherResult = elseScope.declare("result", JvmType.INT);
+ *     // else's body, using otherResult
+ * }
+ * }</pre>
+ * <p>
+ * An {@code if (a) { ... } else if (b) { ... }} chain: the second {@code if}
+ * is created from the 'else' branch's scope of the first one:
+ * <pre>{@code
+ * try (If first = new If(scope)) {
+ *     first.start();
+ *     first.thenEntry(a);
+ *
+ *     // first's then body
+ *
+ *     Scope elseScope = first.elseEntry();
+ *
+ *     try (If second = new If(elseScope)) {
+ *         second.start();
+ *         second.thenEntry(b);
+ *
+ *         // second's then body
+ *     }
  * }
  * }</pre>
  *
@@ -61,8 +95,8 @@ public final class If extends Flow {
 
     private final Label elseLabel;
 
-    private boolean hasEnteredThenBranch = false;
-    private boolean hasElseBranch = false;
+    private ScopeManager.@Nullable Scope thenScope = null;
+    private ScopeManager.@Nullable Scope elseScope = null;
 
 
     /**
@@ -97,19 +131,21 @@ public final class If extends Flow {
      * If the condition is false, this branch is skipped.
      *
      * @param condition the condition to evaluate.
+     * @return the scope of the 'then' branch.
      * @throws FlowNotStartedException if this flow has not been started yet.
      * @throws ScopeAlreadyClosedException if this flow's scope is already
      *                                     closed.
      * @throws ThenBranchAlreadyEnteredException if the then branch has already
      *                                           been entered.
      */
-    public void thenEntry(final Condition condition) {
+    public ScopeManager.Scope thenEntry(final Condition condition) {
         requireActive();
         requireThenNotEntered();
 
-        hasEnteredThenBranch = true;
-
         condition.jumpIfFalse(getScope().getBuilder(), elseLabel);
+
+        return thenScope = getScope().scope();
+        // NOTE: the 'then' branch body is entered with its own scope.
     }
 
     /**
@@ -119,21 +155,27 @@ public final class If extends Flow {
      * This method also ends the 'then' branch: the caller does not need to do
      * it themselves.
      *
+     * @return the scope of the 'else' branch.
      * @throws FlowNotStartedException if this flow has not been started yet.
      * @throws ScopeAlreadyClosedException if this flow's scope is already
      *                                     closed.
      * @throws ThenBranchNotEnteredException if the then branch has not been
      *                                       entered yet.
      */
-    public void elseEntry() {
+    public ScopeManager.Scope elseEntry() {
         requireActive();
         requireThenEntered();
+        requireNonNull(thenScope);  // for null safety check
 
-        hasElseBranch = true;
+        thenScope.close();
+        // NOTE: the 'else' branch is entered, the 'then' branch is ended.
 
         CodeBuilder builder = getScope().getBuilder();
         builder.goto_(endLabel);
         builder.labelBinding(elseLabel);
+
+        return elseScope = getScope().scope();
+        // NOTE: the 'else' branch body is entered with its own scope.
     }
 
 
@@ -148,9 +190,16 @@ public final class If extends Flow {
     public void close() {
         requireActive();
         requireThenEntered();
+        requireNonNull(thenScope);  // for null safety check
 
-        if (!hasElseBranch)
-            getScope().getBuilder().labelBinding(elseLabel);
+        if (elseScope != null) {
+            elseScope.close();
+        } else {
+            thenScope.close();
+
+            getScope().getBuilder()
+                    .labelBinding(elseLabel);
+        }
 
         super.close();
     }
@@ -159,20 +208,20 @@ public final class If extends Flow {
     /**
      * @throws ThenBranchNotEnteredException if the then branch has not been
      *                                       entered yet.
-     * @see #hasEnteredThenBranch
+     * @see #thenScope
      */
     private void requireThenEntered() {
-        if (!hasEnteredThenBranch)
+        if (thenScope == null)
             throw new ThenBranchNotEnteredException();
     }
 
     /**
      * @throws ThenBranchAlreadyEnteredException if the then branch has already
      *                                           been entered.
-     * @see #hasEnteredThenBranch
+     * @see #thenScope
      */
     private void requireThenNotEntered() {
-        if (hasEnteredThenBranch)
+        if (thenScope != null)
             throw new ThenBranchAlreadyEnteredException();
     }
 }
