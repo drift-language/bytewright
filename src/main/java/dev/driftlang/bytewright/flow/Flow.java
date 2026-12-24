@@ -62,10 +62,13 @@ public abstract class Flow implements AutoCloseable {
     /**
      * Starts the flow operation. Can only be called once.
      *
+     * @throws ScopeAlreadyClosedException if this flow's scope is already
+     *                                     closed.
      * @throws FlowAlreadyStartedException if this flow has already been
      *                                     started.
      */
     protected void start() {
+        getScope().requireNotClosed();
         requireNotStarted();
 
         started = true;

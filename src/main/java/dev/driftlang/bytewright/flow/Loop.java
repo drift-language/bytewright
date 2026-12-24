@@ -99,8 +99,6 @@ public class Loop extends Flow {
      *                                     started.
      */
     public void start() {
-        getScope().requireNotClosed();
-
         super.start();
         inBody = true;
 
