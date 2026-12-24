@@ -1,6 +1,6 @@
 /*******************************************************************************
  * Drift Programming Language
- * ByteWright Library
+ * Bytewright Library
  *
  * Copyright (c) 2026. Jonathan (GitHub: belicfr)
  *
@@ -22,8 +22,11 @@ public class NotInLoopBodyException extends BytewrightException {
 
     /**
      * Creates the exception for a loop-based action that is not in a loop body.
+     *
+     * @param action the name of the action that was attempted outside a loop
+     *               body, used in the message.
      */
-    public NotInLoopBodyException() {
-        super("This action can only be performed in a loop body.");
+    public NotInLoopBodyException(final String action) {
+        super("%s can only be performed in a loop body.".formatted(action));
     }
 }

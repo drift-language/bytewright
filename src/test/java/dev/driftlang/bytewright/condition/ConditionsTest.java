@@ -1,6 +1,6 @@
 /*******************************************************************************
  * Drift Programming Language
- * ByteWright Library
+ * Bytewright Library
  *
  * Copyright (c) 2026. Jonathan (GitHub: belicfr)
  *
@@ -11,6 +11,8 @@
 package dev.driftlang.bytewright.condition;
 
 import dev.driftlang.bytewright.condition.exception.UnexpectedValueKindException;
+import dev.driftlang.bytewright.condition.exception.UnsupportedComparisonOnReferenceException;
+import dev.driftlang.bytewright.condition.exception.UnsupportedVoidAsValueException;
 import dev.driftlang.bytewright.core.JvmType;
 import dev.driftlang.bytewright.core.Value;
 import org.junit.jupiter.api.Nested;
@@ -18,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.classfile.ClassFile;
@@ -26,16 +29,19 @@ import java.lang.classfile.Label;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.TypeKind;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static dev.driftlang.bytewright.condition.Conditions.and;
+import static dev.driftlang.bytewright.condition.Conditions.compare;
 import static dev.driftlang.bytewright.condition.Conditions.isNull;
 import static dev.driftlang.bytewright.condition.Conditions.isTrue;
 import static dev.driftlang.bytewright.condition.Conditions.not;
@@ -486,6 +492,197 @@ class ConditionsTest {
                 softly.assertThat(condition).isNotNull();
                 softly.assertThat(emitted).isEmpty();
             });
+        }
+    }
+
+
+    @Nested
+    class Compare {
+
+        @ParameterizedTest(name = "{0} {1} {2} == {3}")
+        @MethodSource("comparisonCases")
+        void jumpsAccordingToOperator(
+                final Object left,
+                final ComparisonOperator operator,
+                final Object right,
+                final boolean expected) throws Throwable {
+
+            // GIVEN
+            Condition condition = compare(literal(left), operator, literal(right));
+
+            // WHEN
+            boolean jumpedOnTrue = jumps(condition, true, false, false);
+            boolean jumpedOnFalse = jumps(condition, false, false, false);
+
+            // THEN exactly one direction jumps
+            assertSoftly(softly -> {
+                softly.assertThat(jumpedOnTrue).isEqualTo(expected);
+                softly.assertThat(jumpedOnFalse).isEqualTo(!expected);
+            });
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("shortcutCases")
+        void shortcut_behavesAsItsOperator(
+                final String name,
+                final BiFunction<Value, Value, Condition> shortcut,
+                final boolean onLess,
+                final boolean onEqual,
+                final boolean onGreater) throws Throwable {
+
+            // GIVEN one condition per possible ordering of the operands
+            Condition less = shortcut.apply(literal(1), literal(2));
+            Condition equal = shortcut.apply(literal(1), literal(1));
+            Condition greater = shortcut.apply(literal(2), literal(1));
+
+            // WHEN
+            boolean jumpedOnLess = jumps(less, true, false, false);
+            boolean jumpedOnEqual = jumps(equal, true, false, false);
+            boolean jumpedOnGreater = jumps(greater, true, false, false);
+
+            // THEN
+            assertSoftly(softly -> {
+                softly.assertThat(jumpedOnLess).as("1, 2").isEqualTo(onLess);
+                softly.assertThat(jumpedOnEqual).as("1, 1").isEqualTo(onEqual);
+                softly.assertThat(jumpedOnGreater).as("2, 1").isEqualTo(onGreater);
+            });
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @EnumSource(value = ComparisonOperator.class, names = {"LT", "LE", "GT", "GE"})
+        void orderingOnReferences_throwsUnsupportedComparisonOnReferenceException(
+                final ComparisonOperator operator) {
+
+            // GIVEN two references
+            Value left = literal("a");
+            Value right = literal("b");
+
+            // WHEN / THEN building the condition already throws, before any jump
+            assertThatThrownBy(() -> compare(left, operator, right))
+                    .isInstanceOf(UnsupportedComparisonOnReferenceException.class)
+                    .hasMessage("a reference only supports EQ and NE operators.");
+        }
+
+        @Test
+        void voidOperands_throwsUnsupportedVoidAsValueException() {
+            // GIVEN two void operands: the kinds must match to reach the void check
+            Value left = value(JvmType.VOID, builder -> { });
+            Value right = value(JvmType.VOID, builder -> { });
+
+            // WHEN / THEN building the condition already throws, before any jump
+            assertThatThrownBy(() -> compare(left, ComparisonOperator.EQ, right))
+                    .isInstanceOf(UnsupportedVoidAsValueException.class)
+                    .hasMessage("void cannot be used as a value");
+        }
+
+        @Test
+        void differentKinds_throwsUnexpectedValueKindException() {
+            // GIVEN operands of different kinds
+            Value left = literal(1);
+            Value right = literal(1L);
+
+            // WHEN / THEN building the condition already throws, before any jump
+            assertThatThrownBy(() -> compare(left, ComparisonOperator.EQ, right))
+                    .isInstanceOf(UnexpectedValueKindException.class)
+                    .hasMessage("Unexpected value kind: LONG instead of INT.");
+        }
+
+        static Stream<Arguments> comparisonCases() {
+            return Stream.of(
+                    // Int
+                    Arguments.of(1, ComparisonOperator.EQ, 1, true),
+                    Arguments.of(1, ComparisonOperator.EQ, 2, false),
+                    Arguments.of(1, ComparisonOperator.NE, 2, true),
+                    Arguments.of(1, ComparisonOperator.LT, 2, true),
+                    Arguments.of(2, ComparisonOperator.LT, 1, false),
+                    Arguments.of(2, ComparisonOperator.GT, 1, true),
+                    Arguments.of(1, ComparisonOperator.GT, 2, false),
+                    Arguments.of(1, ComparisonOperator.LE, 1, true),
+                    Arguments.of(1, ComparisonOperator.LE, 2, true),
+                    Arguments.of(2, ComparisonOperator.LE, 1, false),
+                    Arguments.of(1, ComparisonOperator.GE, 1, true),
+                    Arguments.of(2, ComparisonOperator.GE, 1, true),
+                    Arguments.of(1, ComparisonOperator.GE, 2, false),
+
+                    // Long
+                    Arguments.of(1L, ComparisonOperator.EQ, 1L, true),
+                    Arguments.of(10L, ComparisonOperator.LT, 20L, true),
+                    Arguments.of(20L, ComparisonOperator.GT, 10L, true),
+
+                    // Float
+                    Arguments.of(1.0f, ComparisonOperator.EQ, 1.0f, true),
+                    Arguments.of(1.0f, ComparisonOperator.LT, 2.0f, true),
+
+                    // Double
+                    Arguments.of(1.0, ComparisonOperator.EQ, 1.0, true),
+                    Arguments.of(1.0, ComparisonOperator.LT, 2.0, true),
+
+                    // Float NaN: unordered, so only NE is true
+                    Arguments.of(Float.NaN, ComparisonOperator.EQ, Float.NaN, false),
+                    Arguments.of(Float.NaN, ComparisonOperator.NE, Float.NaN, true),
+                    Arguments.of(Float.NaN, ComparisonOperator.LT, 1.0f, false),
+                    Arguments.of(Float.NaN, ComparisonOperator.LE, 1.0f, false),
+                    Arguments.of(Float.NaN, ComparisonOperator.GT, 1.0f, false),
+                    Arguments.of(Float.NaN, ComparisonOperator.GE, 1.0f, false),
+                    Arguments.of(1.0f, ComparisonOperator.LT, Float.NaN, false),
+                    Arguments.of(1.0f, ComparisonOperator.LE, Float.NaN, false),
+                    Arguments.of(1.0f, ComparisonOperator.GT, Float.NaN, false),
+                    Arguments.of(1.0f, ComparisonOperator.GE, Float.NaN, false),
+
+                    // Double NaN: unordered, so only NE is true
+                    Arguments.of(Double.NaN, ComparisonOperator.EQ, Double.NaN, false),
+                    Arguments.of(Double.NaN, ComparisonOperator.NE, Double.NaN, true),
+                    Arguments.of(Double.NaN, ComparisonOperator.LT, 1.0, false),
+                    Arguments.of(Double.NaN, ComparisonOperator.LE, 1.0, false),
+                    Arguments.of(Double.NaN, ComparisonOperator.GT, 1.0, false),
+                    Arguments.of(Double.NaN, ComparisonOperator.GE, 1.0, false),
+                    Arguments.of(1.0, ComparisonOperator.LT, Double.NaN, false),
+                    Arguments.of(1.0, ComparisonOperator.LE, Double.NaN, false),
+                    Arguments.of(1.0, ComparisonOperator.GT, Double.NaN, false),
+                    Arguments.of(1.0, ComparisonOperator.GE, Double.NaN, false),
+
+                    // Reference (only EQ/NE)
+                    Arguments.of("a", ComparisonOperator.EQ, "a", true),
+                    Arguments.of("a", ComparisonOperator.NE, "b", true)
+            );
+        }
+
+        static Stream<Arguments> shortcutCases() {
+            // NOTE: each row of expected results is unique, so a shortcut bound
+            //  to the wrong operator always fails.
+            return Stream.of(
+                    shortcut("isEqual", Conditions::isEqual, false, true, false),
+                    shortcut("isNotEqual", Conditions::isNotEqual, true, false, true),
+                    shortcut("isLessThan", Conditions::isLessThan, true, false, false),
+                    shortcut("isLessOrEqualTo", Conditions::isLessOrEqualTo, true, true, false),
+                    shortcut("isGreaterThan", Conditions::isGreaterThan, false, false, true),
+                    shortcut("isGreaterOrEqualTo", Conditions::isGreaterOrEqualTo, false, true, true)
+            );
+        }
+
+        /** Gives the method reference its target type, which {@code Arguments.of} cannot. */
+        private static Arguments shortcut(
+                final String name,
+                final BiFunction<Value, Value, Condition> factory,
+                final boolean onLess,
+                final boolean onEqual,
+                final boolean onGreater) {
+
+            return Arguments.of(name, factory, onLess, onEqual, onGreater);
+        }
+
+        /** Returns a {@link Value} pushing the constant {@code literal}. */
+        private static Value literal(final Object literal) {
+            JvmType type = switch (literal) {
+                case Integer _ -> JvmType.INT;
+                case Long _ -> JvmType.LONG;
+                case Float _ -> JvmType.FLOAT;
+                case Double _ -> JvmType.DOUBLE;
+                case String _ -> JvmType.OBJECT;
+                default -> throw new IllegalArgumentException("Unsupported literal: " + literal.getClass());
+            };
+
+            return value(type, builder -> builder.loadConstant((ConstantDesc) literal));
         }
     }
 

@@ -1,6 +1,6 @@
 /*******************************************************************************
  * Drift Programming Language
- * ByteWright Library
+ * Bytewright Library
  *
  * Copyright (c) 2026. Jonathan (GitHub: belicfr)
  *
@@ -62,27 +62,16 @@ public abstract class Flow implements AutoCloseable {
     /**
      * Starts the flow operation. Can only be called once.
      *
+     * @throws ScopeAlreadyClosedException if this flow's scope is already
+     *                                     closed.
      * @throws FlowAlreadyStartedException if this flow has already been
      *                                     started.
      */
     protected void start() {
+        getScope().requireNotClosed();
         requireNotStarted();
 
         started = true;
-    }
-
-    /**
-     * Breaks this flow by generating a goto to its end label.
-     *
-     * @throws FlowNotStartedException if this flow has not been started yet.
-     * @throws ScopeAlreadyClosedException if this flow's scope is already
-     *                                     closed.
-     */
-    public void break_() {
-        requireActive();
-
-        getScope().getBuilder()
-                .goto_(endLabel);
     }
 
     /**

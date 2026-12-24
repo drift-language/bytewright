@@ -1,6 +1,6 @@
 /*******************************************************************************
  * Drift Programming Language
- * ByteWright Library
+ * Bytewright Library
  *
  * Copyright (c) 2026. Jonathan (GitHub: belicfr)
  *
@@ -10,6 +10,7 @@
 
 package dev.driftlang.bytewright.flow;
 
+import dev.driftlang.bytewright.condition.Condition;
 import dev.driftlang.bytewright.flow.exception.FlowAlreadyStartedException;
 import dev.driftlang.bytewright.flow.exception.FlowNotStartedException;
 import dev.driftlang.bytewright.flow.exception.NotInLoopBodyException;
@@ -25,9 +26,49 @@ import java.lang.classfile.Label;
  * Being a minimal and shape-agnostic primitive, this class expects its usages
  * to be wrapped with appropriate actions, like a condition evaluation.
  *
+ * <h2>Usage</h2>
+ * A {@code while (condition) { body }} loop:
+ * <pre>{@code
+ * try (Loop loop = new Loop(scope)) {
+ *     loop.start();
+ *     loop.breakUnless(condition);
+ *
+ *     // body
+ * }
+ * }</pre>
+ * <p>
+ * A {@code for (init; condition; update) { body }} loop; the init is emitted
+ * before {@link #start()} so it runs once, not on every iteration:
+ * <pre>{@code
+ * try (Loop loop = new Loop(scope)) {
+ *     // init
+ *
+ *     loop.start();
+ *     loop.breakUnless(condition);
+ *
+ *     // body
+ *
+ *     loop.continueEntry();
+ *
+ *     // update
+ * }
+ * }</pre>
+ * <p>
+ * A {@code do { body } while (condition)} loop:
+ * <pre>{@code
+ * try (Loop loop = new Loop(scope)) {
+ *     loop.start();
+ *
+ *     // body
+ *
+ *     loop.continueEntry();
+ *     loop.breakUnless(condition);
+ * }
+ * }</pre>
+ *
  * @author Jonathan (GitHub: belicfr)
  */
-public class Loop extends Flow {
+public class Loop extends BreakableFlow {
 
     private final Label bodyLabel;
     private final Label continueLabel;
@@ -58,8 +99,6 @@ public class Loop extends Flow {
      *                                     started.
      */
     public void start() {
-        getScope().requireNotClosed();
-
         super.start();
         inBody = true;
 
@@ -101,9 +140,9 @@ public class Loop extends Flow {
     }
 
     /**
-     * Exits the loop's body and binds {@link #continueLabel}. This method marks
-     * the end of the loop's body and the start of the 'continue' step. {@link
-     * #continue_()} will not be available afterward.
+     * Exits the loop's body and binds the {@code continue} label. This method
+     * marks the end of the loop's body and the start of the 'continue' step.
+     * {@link #continue_()} will not be available afterward.
      *
      * @throws FlowNotStartedException if this flow has not been started yet.
      * @throws ScopeAlreadyClosedException if this flow's scope is already
@@ -117,6 +156,30 @@ public class Loop extends Flow {
     }
 
     /**
+     * Breaks this loop by jumping to its end label if the given
+     * {@code condition} is {@code false}. This method is useful for
+     * conditional loops (e.g. {@code while}, {@code for}, {@code do-while}).
+     * <p>
+     * The placement of the call of this method defines when the condition is
+     * evaluated: right after {@link #start()} for {@code while} and {@code for}
+     * loops, or after {@link #continueEntry()} for {@code do-while} loops.
+     *
+     * @param condition the condition to evaluate.
+     * @throws FlowNotStartedException if this flow has not been started yet.
+     * @throws ScopeAlreadyClosedException if this flow's scope is already
+     *                                     closed.
+     */
+    public void breakUnless(final Condition condition) {
+        requireActive();
+        // NOTE: the in body requirement is not applicable here to make do-while
+        //  loops work.
+
+        condition.jumpIfFalse(
+                getScope().getBuilder(),
+                endLabel);
+    }
+
+    /**
      * Binds {@link #continueLabel} using the scope's {@link CodeBuilder}
      * instance.
      *
@@ -127,6 +190,7 @@ public class Loop extends Flow {
                 .labelBinding(continueLabel);
     }
 
+
     /**
      * @throws NotInLoopBodyException if the require statement has been
      *                                reached outside the loop's body, it may
@@ -136,7 +200,7 @@ public class Loop extends Flow {
      */
     private void requireInBody() {
         if (!inBody)
-            throw new NotInLoopBodyException();
+            throw new NotInLoopBodyException("'continue'");
     }
 
 
@@ -154,8 +218,16 @@ public class Loop extends Flow {
     public void close() {
         requireActive();
 
-        if (inBody)
+        if (inBody) {
             bindContinueLabel();
+            // NOTE: 'inBody' still true means 'continueEntry()' was never
+            //  called, so the continue label is not bound yet. The body ends
+            //  here (plain 'while' loop): bind it now, right before the back
+            //  edge, so that a 'continue_()' lands at the end of the body and
+            //  goes straight back to the loop's head. Otherwise,
+            //  'continueEntry()' already bound it and binding it twice would
+            //  fail.
+        }
 
         getScope().getBuilder()
                 .goto_(bodyLabel);

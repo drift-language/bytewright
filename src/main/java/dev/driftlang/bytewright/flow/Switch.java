@@ -1,6 +1,6 @@
 /*******************************************************************************
  * Drift Programming Language
- * ByteWright Library
+ * Bytewright Library
  *
  * Copyright (c) 2026. Jonathan (GitHub: belicfr)
  *
@@ -29,7 +29,7 @@ import java.util.Map;
  *
  * @author Jonathan (GitHub: belicfr)
  */
-public class Switch extends Flow {
+public class Switch extends BreakableFlow {
 
     private final Map<Integer, Label> caseLabels;
     private final Label defaultLabel;

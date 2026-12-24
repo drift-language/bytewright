@@ -1,6 +1,6 @@
 /*******************************************************************************
  * Drift Programming Language
- * ByteWright Library
+ * Bytewright Library
  *
  * Copyright (c) 2026. Jonathan (GitHub: belicfr)
  *
@@ -113,6 +113,43 @@ class FlowTest {
 
                 flow.start();
             })).isInstanceOf(FlowAlreadyStartedException.class);
+        }
+
+        @Test
+        void afterClose_throwsScopeAlreadyClosedException() {
+            // GIVEN a flow that has been started then closed
+            // WHEN starting it again
+            // THEN a ScopeAlreadyClosedException is thrown (checked before the
+            // started state, so it is not hidden by a
+            // FlowAlreadyStartedException)
+            assertThatThrownBy(() -> buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                TestFlow flow = new TestFlow(manager.scope());
+                flow.start();
+                flow.close();
+
+                flow.start();
+            })).isInstanceOf(ScopeAlreadyClosedException.class);
+        }
+
+        @Test
+        void neverStartedButScopeClosed_throwsScopeAlreadyClosedException() {
+            // GIVEN a flow that was never started, whose scope has been closed
+            // directly
+            // WHEN starting it
+            // THEN a ScopeAlreadyClosedException is thrown and the flow is not
+            // marked as started
+            final TestFlow[] flow = new TestFlow[1];
+
+            assertThatThrownBy(() -> buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                flow[0] = new TestFlow(manager.scope());
+                flow[0].getScope().close();
+
+                flow[0].start();
+            })).isInstanceOf(ScopeAlreadyClosedException.class);
+
+            assertThat(flow[0].isStarted()).isFalse();
         }
     }
 

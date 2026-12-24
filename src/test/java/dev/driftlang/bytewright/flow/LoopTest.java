@@ -1,6 +1,6 @@
 /*******************************************************************************
  * Drift Programming Language
- * ByteWright Library
+ * Bytewright Library
  *
  * Copyright (c) 2026. Jonathan (GitHub: belicfr)
  *
@@ -10,6 +10,7 @@
 
 package dev.driftlang.bytewright.flow;
 
+import dev.driftlang.bytewright.condition.Condition;
 import dev.driftlang.bytewright.flow.exception.FlowAlreadyStartedException;
 import dev.driftlang.bytewright.flow.exception.FlowNotStartedException;
 import dev.driftlang.bytewright.flow.exception.NotInLoopBodyException;
@@ -340,6 +341,103 @@ class LoopTest {
 
 
     @Nested
+    class BreakUnless {
+
+        @Test
+        void beforeStart_throwsFlowNotStartedException() {
+            // GIVEN a loop that has not been started
+            // WHEN conditionally breaking it
+            // THEN a FlowNotStartedException is thrown
+            assertThatThrownBy(() -> buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                Loop loop = new Loop(manager.scope());
+
+                loop.breakUnless(constant(true));
+            })).isInstanceOf(FlowNotStartedException.class);
+        }
+
+        @Test
+        void afterClose_throwsScopeAlreadyClosedException() {
+            // GIVEN a started loop that has already been closed
+            // WHEN conditionally breaking it
+            // THEN a ScopeAlreadyClosedException is thrown
+            assertThatThrownBy(() -> buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+                Loop loop = new Loop(manager.scope());
+                loop.start();
+                loop.close();
+
+                loop.breakUnless(constant(true));
+            })).isInstanceOf(ScopeAlreadyClosedException.class);
+        }
+
+        @Test
+        void asksConditionToJumpWhenFalse() {
+            // GIVEN a condition recording the 'when' it is asked to jump on
+            final Boolean[] when = new Boolean[1];
+            final Condition recording = (builder, target, w) -> when[0] = w;
+
+            // WHEN breaking a loop unless that condition holds
+            buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+
+                try (Loop loop = new Loop(manager.scope())) {
+                    loop.start();
+                    loop.breakUnless(recording);
+                }
+            });
+
+            // THEN the condition is asked to jump when it is false
+            assertThat(when[0]).isFalse();
+        }
+
+        @Test
+        void jumpsToEndOfLoop() {
+            // GIVEN / WHEN a while-like loop whose head breaks unless a
+            // condition holds
+            MethodModel method = buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+
+                try (Loop loop = new Loop(manager.scope())) {
+                    loop.start();
+                    loop.breakUnless(constant(true));
+                    builder.nop();
+                }
+            });
+
+            // THEN the conditional branch jumps forwards, past the back edge
+            List<CodeElement> elements = elementsOf(method);
+            Map<Label, Integer> labels = labelPositions(elements);
+
+            int branchIndex = conditionalBranchPositions(elements).getFirst();
+            int backEdgeIndex = gotoPositions(elements).getLast();
+            Label target = ((BranchInstruction) elements.get(branchIndex)).target();
+
+            assertThat(labels.get(target)).isGreaterThan(backEdgeIndex);
+        }
+
+        @Test
+        void afterContinueEntry_doesNotThrow() {
+            // GIVEN a do-while-like loop whose trailing condition comes after
+            // its continue point
+            // WHEN conditionally breaking it there
+            // THEN no exception is thrown
+            assertThatCode(() -> buildMethod(builder -> {
+                ScopeManager manager = new ScopeManager(builder);
+
+                try (Loop loop = new Loop(manager.scope())) {
+                    loop.start();
+                    builder.nop();
+
+                    loop.continueEntry();
+                    loop.breakUnless(constant(true));
+                }
+            })).doesNotThrowAnyException();
+        }
+    }
+
+
+    @Nested
     class Close {
 
         @Test
@@ -511,6 +609,36 @@ class LoopTest {
                 positions.put(target.label(), i);
 
         return positions;
+    }
+
+    /**
+     * A stack-neutral condition that always evaluates to {@code value}: it
+     * pushes the constant then consumes it with {@code ifne}/{@code ifeq}.
+     */
+    private static Condition constant(final boolean value) {
+        return (builder, target, when) -> {
+            if (value)
+                builder.iconst_1();
+            else
+                builder.iconst_0();
+
+            if (when)
+                builder.ifne(target);
+            else
+                builder.ifeq(target);
+        };
+    }
+
+    /**
+     * Returns the indices of the conditional branch instructions (every
+     * branch except {@code goto}) in {@code elements}.
+     */
+    private static List<Integer> conditionalBranchPositions(final List<CodeElement> elements) {
+        return IntStream.range(0, elements.size())
+                .filter(i -> elements.get(i) instanceof BranchInstruction branch
+                        && branch.opcode() != Opcode.GOTO)
+                .boxed()
+                .toList();
     }
 
     /**

@@ -1,6 +1,6 @@
 /*******************************************************************************
  * Drift Programming Language
- * ByteWright Library
+ * Bytewright Library
  *
  * Copyright (c) 2026. Jonathan (GitHub: belicfr)
  *
@@ -11,6 +11,8 @@
 package dev.driftlang.bytewright.condition;
 
 import dev.driftlang.bytewright.condition.exception.UnexpectedValueKindException;
+import dev.driftlang.bytewright.condition.exception.UnsupportedComparisonOnReferenceException;
+import dev.driftlang.bytewright.condition.exception.UnsupportedVoidAsValueException;
 import dev.driftlang.bytewright.core.Value;
 import lombok.NoArgsConstructor;
 
@@ -65,23 +67,22 @@ public final class Conditions {
      */
     public static Condition and(final Condition left, final Condition right) {
         return (builder, target, when) -> {
-            if (!when) {
+            if (when) {
+                Label skipLabel = builder.newLabel();
+
+                left.jumpIfFalse(builder, skipLabel);
+                // NOTE: left == false -> the whole expression is false -> skip the
+                //  right's evaluation.
+
+                right.jumpIfTrue(builder, target);
+                // NOTE: if this line is reached, left is true.
+
+                builder.labelBinding(skipLabel);
+            } else {
                 left.jumpIfFalse(builder, target);
+
                 right.jumpIfFalse(builder, target);
-
-                return;
             }
-
-            Label skipLabel = builder.newLabel();
-
-            left.jumpIfFalse(builder, skipLabel);
-            // NOTE: left == false -> the whole expression is false -> skip the
-            //  right's evaluation.
-
-            right.jumpIfTrue(builder, target);
-            // NOTE: if this line is reached, left is true.
-
-            builder.labelBinding(skipLabel);
         };
     }
 
@@ -96,21 +97,20 @@ public final class Conditions {
      */
     public static Condition or(final Condition left, final Condition right) {
         return (builder, target, when) -> {
-            if (!when) {
+            if (when) {
+                left.jumpIfTrue(builder, target);
+                // NOTE: left == true -> the whole expression is true
+                //  -> skip the right's evaluation by jumping straight to
+                //  target.
+
+                right.jumpIfTrue(builder, target);
+                // NOTE: if this line is reached, left is false.
+            } else {
                 and(not(left), not(right))
                         .jumpIfTrue(builder, target);
                 // NOTE: De Morgan's law:
                 //  ! ( left || right )  ==  ( ! left && ! right )
-
-                return;
             }
-
-            left.jumpIfTrue(builder, target);
-            // NOTE: left == true -> the whole expression is true -> skip the
-            //  right's evaluation by jumping straight to target.
-
-            right.jumpIfTrue(builder, target);
-            // NOTE: if this line is reached, left is false.
         };
     }
 
@@ -162,6 +162,132 @@ public final class Conditions {
 
 
     /**
+     * Returns a new {@link Condition} that is true if {@code left} and
+     * {@code right} are equal.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.EQ, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isEqual(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.EQ, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if {@code left} and
+     * {@code right} are not equal.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.NE, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isNotEqual(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.NE, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if {@code left} is less than
+     * {@code right}.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.LT, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isLessThan(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.LT, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if {@code left} is less than
+     * or equal to {@code right}.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.LE, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isLessOrEqualTo(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.LE, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if {@code left} is greater
+     * than {@code right}.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.GT, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isGreaterThan(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.GT, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if {@code left} is greater
+     * than or equal to {@code right}.
+     * <p>
+     * Shortcut for {@code compare(left, ComparisonOperator.GE, right)}.
+     *
+     * @param left the left operand of the comparison.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition isGreaterOrEqualTo(final Value left, final Value right) {
+        return compare(left, ComparisonOperator.GE, right);
+    }
+
+    /**
+     * Returns a new {@link Condition} that is true if the provided comparison
+     * operator between {@code left} and {@code right} is {@code true}.
+     *
+     * @param left the left operand of the comparison.
+     * @param operator the comparison operator to use.
+     * @param right the right operand of the comparison.
+     * @return the created condition object.
+     */
+    public static Condition compare(
+            final Value left,
+            final ComparisonOperator operator,
+            final Value right) {
+
+        final TypeKind leftKind = left.type().kind();
+        final TypeKind rightKind = right.type().kind();
+
+        requireSameValueKinds(leftKind, rightKind);
+        requireEqualityComparisonOnlyOnReference(leftKind, operator);
+
+        final Comparison comparison = switch (leftKind) {
+            // NOTE: these kinds are represented as integers on the
+            //  operand stack.
+            case BOOLEAN, BYTE, CHAR, SHORT, INT -> new IntComparison();
+
+            case LONG -> new LongComparison();
+            case FLOAT -> new FloatComparison();
+            case DOUBLE -> new DoubleComparison();
+            case REFERENCE -> new ReferenceComparison();
+
+            case VOID -> throw new UnsupportedVoidAsValueException();
+        };
+
+        return (builder, target, when) -> {
+            left.emit(builder);
+            right.emit(builder);
+
+            comparison.jump(builder, operator, target, when);
+        };
+    }
+
+
+    /**
      * Requires the given {@code value} to be of a boolean-compatible type and
      * throws otherwise.
      *
@@ -182,8 +308,8 @@ public final class Conditions {
     }
 
     /**
-     * Requires the given {@code value} to be a {@link TypeKind#REFERENCE
-     * reference} and throws otherwise.
+     * Requires the given {@code value} to be a
+     * {@link TypeKind#REFERENCE reference} and throws otherwise.
      * <p>
      * <strong>IMPORTANT:</strong> JVM considers an array as a reference.
      *
@@ -192,10 +318,48 @@ public final class Conditions {
      *                                      an array.
      */
     private static void requireReference(final Value value) {
-        final TypeKind integerKind = TypeKind.REFERENCE;
+        final TypeKind referenceKind = TypeKind.REFERENCE;
         final TypeKind actualKind = value.type().kind();
 
-        requireValueKind(integerKind, actualKind);
+        requireValueKind(referenceKind, actualKind);
+    }
+
+    /**
+     * Requires the given {@code left}'s and {@code right}'s {@link TypeKind} to
+     * be the same and throws otherwise.
+     *
+     * @param left the left operand.
+     * @param right the right operand.
+     * @throws UnexpectedValueKindException if the two operands have different
+     *                                      kinds.
+     * @see #requireValueKind(TypeKind, TypeKind)
+     */
+    private static void requireSameValueKinds(final TypeKind left, final TypeKind right) {
+        requireValueKind(left, right);
+    }
+
+    /**
+     * Requires {@code kind} to be a {@link TypeKind#REFERENCE reference} if the
+     * {@code operation} is an equality comparison, and throws otherwise.
+     *
+     * @param kind the kind to check.
+     * @param operation the comparison operation to check.
+     */
+    private static void requireEqualityComparisonOnlyOnReference(
+            final TypeKind kind,
+            final ComparisonOperator operation) {
+
+        final ComparisonOperator[] supportedComparisons = new ComparisonOperator[]{
+                ComparisonOperator.EQ, ComparisonOperator.NE
+        };
+
+        if (kind == TypeKind.REFERENCE) {
+            final boolean isActualOperationSupported = stream(supportedComparisons)
+                    .anyMatch(o -> o == operation);
+
+            if (!isActualOperationSupported)
+                throw new UnsupportedComparisonOnReferenceException();
+        }
     }
 
     /**
