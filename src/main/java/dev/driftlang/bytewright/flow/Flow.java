@@ -75,20 +75,6 @@ public abstract class Flow implements AutoCloseable {
     }
 
     /**
-     * Breaks this flow by generating a goto to its end label.
-     *
-     * @throws FlowNotStartedException if this flow has not been started yet.
-     * @throws ScopeAlreadyClosedException if this flow's scope is already
-     *                                     closed.
-     */
-    public void break_() {
-        requireActive();
-
-        getScope().getBuilder()
-                .goto_(endLabel);
-    }
-
-    /**
      * Requires that the current flow is started.
      *
      * @throws FlowNotStartedException if the flow operation has not been

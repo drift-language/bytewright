@@ -68,7 +68,7 @@ import java.lang.classfile.Label;
  *
  * @author Jonathan (GitHub: belicfr)
  */
-public class Loop extends Flow {
+public class Loop extends BreakableFlow {
 
     private final Label bodyLabel;
     private final Label continueLabel;
