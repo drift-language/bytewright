@@ -107,8 +107,7 @@ public final class If extends Flow {
     public If(final ScopeManager.Scope parentScope) {
         super(parentScope);
 
-        CodeBuilder builder = getScope().getBuilder();
-        this.elseLabel = builder.newLabel();
+        this.elseLabel = getScope().getBuilder().newLabel();
     }
 
 
